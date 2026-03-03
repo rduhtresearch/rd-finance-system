@@ -1,0 +1,26 @@
+{
+    "id": "E60409BB",
+    "path": "~/Documents/NHS/nhs-finance/posting_test.r",
+    "project_path": "posting_test.r",
+    "type": "r_source",
+    "hash": "0",
+    "contents": "",
+    "dirty": false,
+    "created": 1772533039545.0,
+    "source_on_save": false,
+    "relative_order": 6,
+    "properties": {
+        "source_window_id": "",
+        "Source": "Source",
+        "cursorPosition": "1360,3",
+        "scrollLine": "0"
+    },
+    "folds": "",
+    "lastKnownWriteTime": 1772533212,
+    "encoding": "UTF-8",
+    "collab_server": "",
+    "source_window": "",
+    "last_content_update": 1772533212996,
+    "read_only": false,
+    "read_only_alternatives": []
+}

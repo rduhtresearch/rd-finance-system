@@ -1,0 +1,26 @@
+{
+    "id": "6ECAF93A",
+    "path": "~/Documents/NHS/nhs-finance/pipeline_fixed.r",
+    "project_path": "pipeline_fixed.r",
+    "type": "r_source",
+    "hash": "0",
+    "contents": "",
+    "dirty": false,
+    "created": 1772533448302.0,
+    "source_on_save": false,
+    "relative_order": 7,
+    "properties": {
+        "source_window_id": "",
+        "Source": "Source",
+        "cursorPosition": "500,3",
+        "scrollLine": "0"
+    },
+    "folds": "",
+    "lastKnownWriteTime": 1772533630,
+    "encoding": "UTF-8",
+    "collab_server": "",
+    "source_window": "",
+    "last_content_update": 1772533630604,
+    "read_only": false,
+    "read_only_alternatives": []
+}
