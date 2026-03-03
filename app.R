@@ -75,19 +75,21 @@ server <- function(input, output, session) {
   
   # ── Reactive State ─────────────────────────────────────────────────────────
   rv <- reactiveValues(
-    current_step    = 0,        # 0 = library, 1-5 = workflow steps
-    study_id        = NULL,
-    study_meta      = list(),   # name, cpms, scenario, mff, provider_org, pi_org
-    uploaded_path   = NULL,
-    validation      = NULL,
-    processed_data  = NULL,     # named list of dfs from process_workbook
-    stacked_df      = NULL,     # unified classification df
-    overrides       = data.frame(row_id = integer(), calc_tag = character()),
-    posting_plan    = NULL,
-    plan_generating = FALSE,
-    approval        = list(approved = FALSE, by = "", comment = "", timestamp = NULL),
-    process_log     = list(),
-    organisations   = data.frame()
+    current_step         = 0,        # 0 = library, 1-6 = workflow steps
+    study_id             = NULL,
+    study_meta           = list(),   # name, cpms, scenario, mff, provider_org, pi_org
+    uploaded_path        = NULL,
+    validation           = NULL,
+    processed_data       = NULL,     # named list of dfs from process_workbook
+    stacked_df           = NULL,     # unified classification df
+    overrides            = data.frame(row_id = integer(), calc_tag = character()),
+    cost_adjustments     = NULL,     # data.frame: ict rows + contract_cost col
+    contract_costs_saved = FALSE,    # gates Next button on step 3
+    posting_plan         = NULL,
+    plan_generating      = FALSE,
+    approval             = list(approved = FALSE, by = "", comment = "", timestamp = NULL),
+    process_log          = list(),
+    organisations        = data.frame()
   )
   
   # ── Initialise ──────────────────────────────────────────────────────────────
@@ -126,22 +128,24 @@ server <- function(input, output, session) {
     tags$div(class = "topbar-study-context",
              rv$study_meta$study_name %||% "New Study",
              tags$span(style = "margin-left:8px; color: var(--gray-400);",
-                       paste0("Step ", rv$current_step, " of 5"))
+                       paste0("Step ", rv$current_step, " of 6"))
     )
   })
   
   # ── Navigation ──────────────────────────────────────────────────────────────
   observeEvent(input$btn_new_study, {
-    rv$current_step   <- 1
-    rv$study_id       <- paste0("STUDY_", as.integer(Sys.time()))
-    rv$study_meta     <- list()
-    rv$uploaded_path  <- NULL
-    rv$validation     <- NULL
-    rv$processed_data <- NULL
-    rv$stacked_df     <- NULL
-    rv$overrides      <- data.frame(row_id = integer(), calc_tag = character())
-    rv$posting_plan   <- NULL
-    rv$approval       <- list(approved = FALSE, by = "", comment = "", timestamp = NULL)
+    rv$current_step          <- 1
+    rv$study_id              <- paste0("STUDY_", as.integer(Sys.time()))
+    rv$study_meta            <- list()
+    rv$uploaded_path         <- NULL
+    rv$validation            <- NULL
+    rv$processed_data        <- NULL
+    rv$stacked_df            <- NULL
+    rv$overrides             <- data.frame(row_id = integer(), calc_tag = character())
+    rv$cost_adjustments      <- NULL
+    rv$contract_costs_saved  <- FALSE
+    rv$posting_plan          <- NULL
+    rv$approval              <- list(approved = FALSE, by = "", comment = "", timestamp = NULL)
   })
   
   observeEvent(input$btn_library_top,  { rv$current_step <- 0 })
@@ -156,6 +160,7 @@ server <- function(input, output, session) {
            "3" = step3_ui(),
            "4" = step4_ui(),
            "5" = step5_ui(),
+           "6" = step6_ui(),
            library_ui()
     )
   })
@@ -180,16 +185,18 @@ server <- function(input, output, session) {
   }
   
   observeEvent(input$btn_new_from_library, {
-    rv$current_step   <- 1
-    rv$study_id       <- paste0("STUDY_", as.integer(Sys.time()))
-    rv$study_meta     <- list()
-    rv$uploaded_path  <- NULL
-    rv$validation     <- NULL
-    rv$processed_data <- NULL
-    rv$stacked_df     <- NULL
-    rv$overrides      <- data.frame(row_id = integer(), calc_tag = character())
-    rv$posting_plan   <- NULL
-    rv$approval       <- list(approved = FALSE, by = "", comment = "", timestamp = NULL)
+    rv$current_step          <- 1
+    rv$study_id              <- paste0("STUDY_", as.integer(Sys.time()))
+    rv$study_meta            <- list()
+    rv$uploaded_path         <- NULL
+    rv$validation            <- NULL
+    rv$processed_data        <- NULL
+    rv$stacked_df            <- NULL
+    rv$overrides             <- data.frame(row_id = integer(), calc_tag = character())
+    rv$cost_adjustments      <- NULL
+    rv$contract_costs_saved  <- FALSE
+    rv$posting_plan          <- NULL
+    rv$approval              <- list(approved = FALSE, by = "", comment = "", timestamp = NULL)
   })
   
   output$library_grid_ui <- renderUI({
@@ -457,12 +464,154 @@ server <- function(input, output, session) {
   })
   
   # ===========================================================================
-  # STEP 3 — Classification Review
+  # STEP 3 — Cost Adjustment
   # ===========================================================================
   step3_ui <- function() {
     tags$div(
       tags$div(class = "step-header",
-               tags$h2("Step 3 — Classification Review"),
+               tags$h2("Step 3 — Cost Adjustment"),
+               tags$p("Review ICT template costs and set contract prices. Edit the Contract Cost column directly. Difference = Contract Cost \u2212 ICT Cost.")
+      ),
+
+      section_card(
+        title = tags$div(
+          style = "display:flex; gap:var(--sp-3);",
+          actionButton("btn_cost_auto_round", "Auto-Round All",
+                       icon = icon("wand-magic-sparkles"), class = "btn-secondary"),
+          actionButton("btn_cost_save", "Save to Database",
+                       icon = icon("floppy-disk"), class = "btn-primary")
+        ),
+        DTOutput("tbl_contract_costs")
+      ),
+
+      step_actions(
+        back_id    = "btn_step3_back",
+        next_id    = "btn_step3_next",
+        next_label = "Continue to Classification"
+      )
+    )
+  }
+
+  # Load ICT costing data on entry to step 3
+  observe({
+    req(rv$current_step == 3)
+    isolate({
+      if (!is.null(rv$cost_adjustments)) return()
+      cpms <- rv$study_meta$cpms_id
+      if (is.null(cpms) || !nzchar(cpms %||% "")) {
+        showNotification("No CPMS ID found \u2014 cannot load ICT costs.", type = "warning", duration = 6)
+        return()
+      }
+      if (!file.exists(ICT_DB_PATH)) {
+        showNotification("ICT database not found. Run setup.R first.", type = "error", duration = 8)
+        return()
+      }
+      ict <- read_ict_costing(ICT_DB_PATH, cpms)
+      if (nrow(ict) == 0) {
+        showNotification("No ICT costing rows found for this study.", type = "warning", duration = 6)
+        ict <- data.frame(CPMS_ID = character(), Visit_Number = character(),
+                          Study_Arm = character(), Visit_Label = character(),
+                          Activity_Name = character(), staff_group = integer(),
+                          ICT_Cost = double(), stringsAsFactors = FALSE)
+      }
+      ict$contract_cost <- round(ict$ICT_Cost, 0)
+
+      # Pre-fill previously saved values if present
+      tryCatch({
+        con <- DBI::dbConnect(duckdb::duckdb(), dbdir = ICT_DB_PATH, read_only = TRUE)
+        on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+        tbls <- DBI::dbListTables(con)
+        if ("contract_cost_tbl" %in% tbls) {
+          saved <- DBI::dbGetQuery(con,
+            "SELECT Visit_Number, Study_Arm, Activity_Name, staff_group, contract_cost
+             FROM contract_cost_tbl WHERE CPMS_ID = ?",
+            params = list(cpms))
+          if (nrow(saved) > 0) {
+            for (i in seq_len(nrow(saved))) {
+              idx <- which(
+                ict$Visit_Number  == saved$Visit_Number[i] &
+                ict$Study_Arm     == saved$Study_Arm[i] &
+                (is.na(ict$Activity_Name) & is.na(saved$Activity_Name[i]) |
+                 !is.na(ict$Activity_Name) & !is.na(saved$Activity_Name[i]) &
+                 ict$Activity_Name == saved$Activity_Name[i])
+              )
+              if (length(idx) > 0)
+                ict$contract_cost[idx[1]] <- saved$contract_cost[i]
+            }
+          }
+        }
+      }, error = function(e) NULL)
+
+      rv$cost_adjustments     <- ict
+      rv$contract_costs_saved <- FALSE
+    })
+  })
+
+  output$tbl_contract_costs <- renderDT({
+    df <- rv$cost_adjustments
+    req(!is.null(df))
+    display <- df
+    display$Difference <- display$contract_cost - display$ICT_Cost
+    keep <- intersect(c("Visit_Number","Study_Arm","Visit_Label","Activity_Name",
+                        "staff_group","ICT_Cost","contract_cost","Difference"), names(display))
+    datatable(
+      display[, keep, drop = FALSE],
+      selection = "none",
+      rownames  = FALSE,
+      editable  = list(target = "cell",
+                       disable = list(columns = c(0, 1, 2, 3, 4, 5, 7))),
+      options   = list(dom = "tip", pageLength = 50, scrollX = TRUE)
+    ) |>
+      formatCurrency(c("ICT_Cost", "contract_cost"), currency = "\u00a3", digits = 2) |>
+      formatCurrency("Difference", currency = "\u00a3", digits = 2) |>
+      formatStyle("Difference",
+                  color = styleInterval(0, c("red", "black")))
+  })
+
+  observeEvent(input$tbl_contract_costs_cell_edit, {
+    info <- input$tbl_contract_costs_cell_edit
+    rv$cost_adjustments[info$row, "contract_cost"] <- as.numeric(info$value)
+    rv$contract_costs_saved <- FALSE
+  })
+
+  observeEvent(input$btn_cost_auto_round, {
+    req(rv$cost_adjustments)
+    rv$cost_adjustments$contract_cost <- round(rv$cost_adjustments$ICT_Cost, 0)
+    rv$contract_costs_saved <- FALSE
+  })
+
+  observeEvent(input$btn_cost_save, {
+    req(rv$cost_adjustments)
+    cpms <- rv$study_meta$cpms_id
+    success <- write_contract_costs(ICT_DB_PATH, cpms, rv$cost_adjustments)
+    if (isTRUE(success)) {
+      rv$contract_costs_saved <- TRUE
+      if (DB_READY) write_audit(APP_DB_PATH, "CONTRACT_COSTS_SAVED", rv$study_id,
+                                description = paste0(nrow(rv$cost_adjustments), " rows saved"))
+      showNotification("Contract costs saved.", type = "message", duration = 3)
+    } else {
+      showNotification("Save failed \u2014 check DB connection.", type = "error")
+    }
+  })
+
+  observe({
+    shinyjs::toggleState("btn_step3_next", condition = isTRUE(rv$contract_costs_saved))
+  })
+
+  observeEvent(input$btn_step3_back, { rv$current_step <- 2 })
+
+  observeEvent(input$btn_step3_next, {
+    if (DB_READY) upsert_study_session(APP_DB_PATH, rv$study_id, current_step = 4L)
+    rv$current_step <- 4
+  })
+
+  # ===========================================================================
+  # STEP 4 — Classification Review
+  # ===========================================================================
+  step4_ui <- function() {
+    tags$div(
+      tags$div(class = "step-header",
+               tags$h2("Step 4 — Classification Review"),
                tags$p("Review auto-detected categories. Select rows and apply overrides where needed.")
       ),
       
@@ -508,16 +657,16 @@ server <- function(input, output, session) {
       ),
       
       step_actions(
-        back_id    = "btn_step3_back",
-        next_id    = "btn_step3_next",
+        back_id    = "btn_step4_back",
+        next_id    = "btn_step4_next",
         next_label = "Generate Preview"
       )
     )
   }
-  
+
   # Populate sheet filter choices
   observe({
-    req(rv$current_step == 3, rv$stacked_df)
+    req(rv$current_step == 4, rv$stacked_df)
     sheets <- unique(rv$stacked_df$sheet_name)
     updateSelectInput(session, "cls_sheet_filter",
                       choices = c("All Sheets" = "", setNames(sheets, sheets)))
@@ -638,31 +787,31 @@ server <- function(input, output, session) {
     showNotification("All overrides cleared.", type = "message", duration = 3)
   })
   
-  observeEvent(input$btn_step3_back, { rv$current_step <- 2 })
-  
-  observeEvent(input$btn_step3_next, {
-    if (DB_READY) upsert_study_session(APP_DB_PATH, rv$study_id, current_step = 4L)
-    rv$current_step <- 4
+  observeEvent(input$btn_step4_back, { rv$current_step <- 3 })
+
+  observeEvent(input$btn_step4_next, {
+    if (DB_READY) upsert_study_session(APP_DB_PATH, rv$study_id, current_step = 5L)
+    rv$current_step <- 5
   })
-  
+
   # ===========================================================================
-  # STEP 4 — Plan Preview
+  # STEP 5 — Plan Preview
   # ===========================================================================
-  step4_ui <- function() {
+  step5_ui <- function() {
     tags$div(
       tags$div(class = "step-header",
-               tags$h2("Step 4 — Plan Preview"),
+               tags$h2("Step 5 — Plan Preview"),
                tags$p("Review the estimated posting distribution before generating the full plan.")
       ),
       
-      uiOutput("step4_content")
+      uiOutput("step5_content")
     )
   }
-  
-  # Generate plan when entering step 4.
+
+  # Generate plan when entering step 5.
   # Step 1: set flag so renderUI paints the loading UI first.
   observe({
-    req(rv$current_step == 4)
+    req(rv$current_step == 5)
     isolate({
       if (!is.null(rv$posting_plan)) return()
       if (is.null(rv$stacked_df)) return()
@@ -707,7 +856,7 @@ server <- function(input, output, session) {
     })
   })
   
-  output$step4_content <- renderUI({
+  output$step5_content <- renderUI({
     plan <- rv$posting_plan
     if (is.null(plan) || isTRUE(rv$plan_generating)) {
       # Render the static loading items with IDs so JS can target them.
@@ -820,39 +969,39 @@ server <- function(input, output, session) {
       ),
       
       step_actions(
-        back_id    = "btn_step4_back",
-        next_id    = "btn_step4_next",
+        back_id    = "btn_step5_back",
+        next_id    = "btn_step5_next",
         next_label = "Review & Approve",
         next_icon  = "circle-check"
       )
     )
   })
-  
-  observeEvent(input$btn_step4_back, {
+
+  observeEvent(input$btn_step5_back, {
     rv$posting_plan    <- NULL
     rv$plan_generating <- FALSE
-    rv$current_step    <- 3
+    rv$current_step    <- 4
   })
-  
-  observeEvent(input$btn_step4_next, {
-    if (DB_READY) upsert_study_session(APP_DB_PATH, rv$study_id, current_step = 5L)
-    rv$current_step <- 5
+
+  observeEvent(input$btn_step5_next, {
+    if (DB_READY) upsert_study_session(APP_DB_PATH, rv$study_id, current_step = 6L)
+    rv$current_step <- 6
   })
   
   # ===========================================================================
-  # STEP 5 — Review, Approve & Export
+  # STEP 6 — Review, Approve & Export
   # ===========================================================================
-  step5_ui <- function() {
+  step6_ui <- function() {
     plan <- rv$posting_plan
     if (is.null(plan)) {
-      return(tags$div("No posting plan available. Return to Step 4."))
+      return(tags$div("No posting plan available. Return to Step 5."))
     }
-    
+
     total_amt <- sum(plan$posting_amount, na.rm = TRUE)
-    
+
     tags$div(
       tags$div(class = "step-header",
-               tags$h2("Step 5 — Review, Approve & Export"),
+               tags$h2("Step 6 — Review, Approve & Export"),
                tags$p("Review the full posting plan, approve, and export.")
       ),
       
@@ -889,11 +1038,11 @@ server <- function(input, output, session) {
                           ),
                           
                           section_card("Destination Summary",
-                                       DTOutput("step5_dest_table")
+                                       DTOutput("step6_dest_table")
                           ),
-                          
+
                           section_card("By Study Arm",
-                                       DTOutput("step5_arm_table")
+                                       DTOutput("step6_arm_table")
                           ),
                           
                           # Approval panel
@@ -921,7 +1070,7 @@ server <- function(input, output, session) {
         tabPanel("Line Detail",
                  tags$div(style = "padding:var(--sp-4) 0;",
                           section_card("All Posting Lines",
-                                       DTOutput("step5_lines_table")
+                                       DTOutput("step6_lines_table")
                           )
                  )
         ),
@@ -932,7 +1081,7 @@ server <- function(input, output, session) {
                           section_card("Full Audit View",
                                        tags$p(style = "font-size:12px; color:var(--gray-500); margin-bottom:var(--sp-3);",
                                               "Complete provenance for all posting lines. Suitable for compliance filing."),
-                                       DTOutput("step5_audit_table")
+                                       DTOutput("step6_audit_table")
                           )
                  )
         )
@@ -940,7 +1089,7 @@ server <- function(input, output, session) {
       
       # Export actions
       tags$div(class = "step-actions",
-               actionButton("btn_step5_back", "Back", icon = icon("arrow-left"), class = "btn-secondary"),
+               actionButton("btn_step6_back", "Back", icon = icon("arrow-left"), class = "btn-secondary"),
                tags$div(style = "flex:1"),
                downloadButton("dl_csv",  "Download CSV",  class = "btn-secondary btn-sm"),
                downloadButton("dl_xlsx", "Download Excel", class = "btn-primary  btn-sm")
@@ -949,14 +1098,14 @@ server <- function(input, output, session) {
   }
   
   # Destination DT
-  output$step5_dest_table <- renderDT({
+  output$step6_dest_table <- renderDT({
     req(rv$posting_plan)
     summarise_destinations(rv$posting_plan) |>
       mutate(Amount = sapply(Amount, fmt_gbp)) |>
       datatable(rownames = FALSE, options = list(dom = "t", paging = FALSE, searching = FALSE))
   })
   
-  output$step5_arm_table <- renderDT({
+  output$step6_arm_table <- renderDT({
     req(rv$posting_plan)
     summarise_by_arm(rv$posting_plan) |>
       mutate(Amount = sapply(Amount, fmt_gbp)) |>
@@ -964,7 +1113,7 @@ server <- function(input, output, session) {
   })
   
   # Line detail DT
-  output$step5_lines_table <- renderDT({
+  output$step6_lines_table <- renderDT({
     req(rv$posting_plan)
     plan <- rv$posting_plan
     
@@ -984,7 +1133,7 @@ server <- function(input, output, session) {
   })
   
   # Audit DT
-  output$step5_audit_table <- renderDT({
+  output$step6_audit_table <- renderDT({
     req(rv$posting_plan)
     plan <- rv$posting_plan
     
@@ -1035,7 +1184,7 @@ server <- function(input, output, session) {
         approved_by     = input$approval_name,
         approval_comment= input$approval_comment %||% ""
       )
-      upsert_study_session(APP_DB_PATH, rv$study_id, status = "approved", current_step = 5L)
+      upsert_study_session(APP_DB_PATH, rv$study_id, status = "approved", current_step = 6L)
       write_audit(APP_DB_PATH, "PLAN_APPROVED", rv$study_id, plan_id,
                   description = paste0("Approved by ", input$approval_name))
     }
@@ -1043,9 +1192,9 @@ server <- function(input, output, session) {
     showNotification("Plan approved and saved.", type = "message", duration = 5)
   })
   
-  observeEvent(input$btn_step5_back, {
+  observeEvent(input$btn_step6_back, {
     rv$posting_plan <- NULL
-    rv$current_step <- 4
+    rv$current_step <- 5
   })
   
   # Downloads

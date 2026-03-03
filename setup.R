@@ -123,6 +123,18 @@
 #       activity_occurrence_id INTEGER,
 #       staff_group            INTEGER
 #     )")
+#
+#   dbExecute(con, "
+#     CREATE TABLE IF NOT EXISTS contract_cost_tbl (
+#       CPMS_ID        VARCHAR NOT NULL,
+#       Visit_Number   VARCHAR NOT NULL,
+#       Study_Arm      VARCHAR NOT NULL,
+#       Activity_Name  VARCHAR,
+#       staff_group    INTEGER,
+#       contract_cost  DOUBLE  NOT NULL,
+#       saved_at       TIMESTAMP DEFAULT current_timestamp
+#     )")
+#
 #   message("  Ready: ", db_path)
 # }
 # 

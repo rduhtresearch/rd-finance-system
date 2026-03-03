@@ -6,6 +6,7 @@
 STEP_LABELS <- c(
   "Study Intake",
   "Validation",
+  "Cost Adjustment",
   "Classification",
   "Plan Preview",
   "Approve & Export"
@@ -202,7 +203,7 @@ processing_log_item <- function(label, status = "pending") {
 # ── Study Library Card ────────────────────────────────────────────────────────
 
 study_library_card <- function(session_row, resume_id, view_id) {
-  step_labels <- c("Intake","Validation","Classification","Preview","Complete")
+  step_labels <- c("Intake","Validation","Cost Adjustment","Classification","Preview","Complete")
   step_n <- min(session_row$current_step, length(step_labels))
 
   tags$div(class = "study-card",
@@ -222,7 +223,7 @@ study_library_card <- function(session_row, resume_id, view_id) {
       tags$span(class = "study-card-date",
                 format(as.POSIXct(session_row$updated_at), "%d %b %Y %H:%M")),
       tags$div(class = "study-card-actions",
-        if (session_row$current_step < 5)
+        if (session_row$current_step < 6)
           actionButton(paste0(resume_id, "_", session_row$study_id), "Resume",
                        class = "btn-sm btn-primary"),
         actionButton(paste0(view_id, "_", session_row$study_id), "View",
