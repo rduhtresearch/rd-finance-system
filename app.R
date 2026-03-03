@@ -514,7 +514,7 @@ server <- function(input, output, session) {
                           Activity_Name = character(), staff_group = integer(),
                           ICT_Cost = double(), stringsAsFactors = FALSE)
       }
-      ict$contract_cost <- round(ict$ICT_Cost, 0)
+      ict$contract_cost <- NA_real_
 
       # Pre-fill previously saved values if present
       tryCatch({
@@ -560,7 +560,13 @@ server <- function(input, output, session) {
       rownames  = FALSE,
       editable  = list(target = "cell",
                        disable = list(columns = c(0, 1, 2, 3, 4, 5, 7))),
-      options   = list(dom = "tip", pageLength = 50, scrollX = TRUE)
+      options   = list(
+        dom           = "ti",
+        paging        = FALSE,
+        scrollX       = TRUE,
+        scrollY       = "55vh",
+        scrollCollapse = TRUE
+      )
     ) |>
       formatCurrency(c("ICT_Cost", "contract_cost"), currency = "\u00a3", digits = 2) |>
       formatCurrency("Difference", currency = "\u00a3", digits = 2) |>
@@ -582,6 +588,14 @@ server <- function(input, output, session) {
 
   observeEvent(input$btn_cost_save, {
     req(rv$cost_adjustments)
+    n_blank <- sum(is.na(rv$cost_adjustments$contract_cost))
+    if (n_blank > 0) {
+      showNotification(
+        paste0(n_blank, " row(s) still have no contract cost. Fill all cells or use Auto-Round All before saving."),
+        type = "error", duration = 6
+      )
+      return()
+    }
     cpms <- rv$study_meta$cpms_id
     success <- write_contract_costs(ICT_DB_PATH, cpms, rv$cost_adjustments)
     if (isTRUE(success)) {
@@ -595,7 +609,11 @@ server <- function(input, output, session) {
   })
 
   observe({
-    shinyjs::toggleState("btn_step3_next", condition = isTRUE(rv$contract_costs_saved))
+    all_filled <- !is.null(rv$cost_adjustments) &&
+                  nrow(rv$cost_adjustments) > 0 &&
+                  !any(is.na(rv$cost_adjustments$contract_cost))
+    shinyjs::toggleState("btn_step3_next",
+                         condition = isTRUE(rv$contract_costs_saved) && all_filled)
   })
 
   observeEvent(input$btn_step3_back, { rv$current_step <- 2 })
