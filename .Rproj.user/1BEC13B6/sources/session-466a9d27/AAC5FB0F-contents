@@ -280,6 +280,60 @@ get_current_mff_rate <- function(db_path) {
   }, error = function(e) list(rate = 1.08, note = "Default"))
 }
 
+#' Read ICT costing rows for a study from ict_local.duckdb.
+read_ict_costing <- function(db_path, cpms_id) {
+  tryCatch({
+    con <- DBI::dbConnect(duckdb::duckdb(), dbdir = db_path, read_only = TRUE)
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+    DBI::dbGetQuery(con,
+      "SELECT CPMS_ID, Visit_Number, Study_Arm, Visit_Label, Activity_Name, staff_group, ICT_Cost
+       FROM ict_costing_tbl WHERE CPMS_ID = ?",
+      params = list(cpms_id))
+  }, error = function(e) {
+    message("read_ict_costing: ", e$message)
+    data.frame()
+  })
+}
+
+#' Write (replace) contract costs for a study in ict_local.duckdb.
+#' Returns TRUE on success, FALSE on failure.
+write_contract_costs <- function(db_path, cpms_id, df) {
+  tryCatch({
+    con <- DBI::dbConnect(duckdb::duckdb(), dbdir = db_path)
+    on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+
+    # Ensure table exists
+    DBI::dbExecute(con, "
+      CREATE TABLE IF NOT EXISTS contract_cost_tbl (
+        CPMS_ID        VARCHAR NOT NULL,
+        Visit_Number   VARCHAR NOT NULL,
+        Study_Arm      VARCHAR NOT NULL,
+        Activity_Name  VARCHAR,
+        staff_group    INTEGER,
+        contract_cost  DOUBLE  NOT NULL,
+        saved_at       TIMESTAMP DEFAULT current_timestamp
+      )")
+
+    DBI::dbExecute(con, "DELETE FROM contract_cost_tbl WHERE CPMS_ID = ?", params = list(cpms_id))
+
+    out <- data.frame(
+      CPMS_ID       = df$CPMS_ID,
+      Visit_Number  = df$Visit_Number,
+      Study_Arm     = df$Study_Arm,
+      Activity_Name = df$Activity_Name,
+      staff_group   = df$staff_group,
+      contract_cost = df$contract_cost,
+      saved_at      = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
+      stringsAsFactors = FALSE
+    )
+    DBI::dbWriteTable(con, "contract_cost_tbl", out, append = TRUE)
+    invisible(TRUE)
+  }, error = function(e) {
+    message("write_contract_costs: ", e$message)
+    invisible(FALSE)
+  })
+}
+
 #' Save approved posting plan metadata.
 save_posting_plan <- function(db_path, plan_id, study_id, scenario_id, ruleset_id,
                                mff_rate, total_amount, total_lines,
