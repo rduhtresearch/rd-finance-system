@@ -484,10 +484,14 @@ server <- function(input, output, session) {
         DTOutput("tbl_contract_costs")
       ),
 
-      step_actions(
-        back_id    = "btn_step3_back",
-        next_id    = "btn_step3_next",
-        next_label = "Continue to Classification"
+      tags$div(class = "step-actions",
+        actionButton("btn_step3_back", "Back",
+                     icon = icon("arrow-left"), class = "btn-secondary"),
+        tags$div(style = "flex:1"),
+        shinyjs::disabled(
+          actionButton("btn_step3_next", "Continue to Classification",
+                       icon = icon("arrow-right"), class = "btn-primary")
+        )
       )
     )
   }
@@ -515,32 +519,6 @@ server <- function(input, output, session) {
                           ICT_Cost = double(), stringsAsFactors = FALSE)
       }
       ict$contract_cost <- NA_real_
-
-      # Pre-fill previously saved values if present
-      tryCatch({
-        con <- DBI::dbConnect(duckdb::duckdb(), dbdir = ICT_DB_PATH, read_only = TRUE)
-        on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
-        tbls <- DBI::dbListTables(con)
-        if ("contract_cost_tbl" %in% tbls) {
-          saved <- DBI::dbGetQuery(con,
-            "SELECT Visit_Number, Study_Arm, Activity_Name, staff_group, contract_cost
-             FROM contract_cost_tbl WHERE CPMS_ID = ?",
-            params = list(cpms))
-          if (nrow(saved) > 0) {
-            for (i in seq_len(nrow(saved))) {
-              idx <- which(
-                ict$Visit_Number  == saved$Visit_Number[i] &
-                ict$Study_Arm     == saved$Study_Arm[i] &
-                (is.na(ict$Activity_Name) & is.na(saved$Activity_Name[i]) |
-                 !is.na(ict$Activity_Name) & !is.na(saved$Activity_Name[i]) &
-                 ict$Activity_Name == saved$Activity_Name[i])
-              )
-              if (length(idx) > 0)
-                ict$contract_cost[idx[1]] <- saved$contract_cost[i]
-            }
-          }
-        }
-      }, error = function(e) NULL)
 
       rv$cost_adjustments     <- ict
       rv$contract_costs_saved <- FALSE
@@ -612,8 +590,11 @@ server <- function(input, output, session) {
     all_filled <- !is.null(rv$cost_adjustments) &&
                   nrow(rv$cost_adjustments) > 0 &&
                   !any(is.na(rv$cost_adjustments$contract_cost))
-    shinyjs::toggleState("btn_step3_next",
-                         condition = isTRUE(rv$contract_costs_saved) && all_filled)
+    if (isTRUE(rv$contract_costs_saved) && all_filled) {
+      shinyjs::enable("btn_step3_next")
+    } else {
+      shinyjs::disable("btn_step3_next")
+    }
   })
 
   observeEvent(input$btn_step3_back, { rv$current_step <- 2 })
