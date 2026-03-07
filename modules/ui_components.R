@@ -9,7 +9,7 @@ STEP_LABELS <- c(
   "Cost Adjustment",
   "Classification",
   "Plan Preview",
-  "Approve & Export"
+  "Review & Export"
 )
 
 SCENARIO_CHOICES <- c(
